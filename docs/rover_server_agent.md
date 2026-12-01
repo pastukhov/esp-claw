@@ -53,7 +53,7 @@ set +a
 | `ROVER_AGENT_PROVIDER_API_KEY` | Unset | Optional model provider bearer token |
 | `ROVER_AGENT_MOTION_ENABLED` | `false` | Permit movement pulses |
 | `ROVER_AGENT_MAX_WHEEL_COMMAND` | `0.25` | Absolute limit on both mixed wheel commands, in (0, 1] |
-| `ROVER_AGENT_MAX_PULSE_MS` | `250` | Integer pulse limit, 1–3000 ms |
+| `ROVER_AGENT_MAX_PULSE_MS` | `250` | Maximum requested pulse duration, 1–3000 ms |
 | `ROVER_AGENT_MAX_DECISIONS` | `8` | Integer agent decision limit, 1–64 |
 | `ROVER_AGENT_TASK_TIMEOUT_S` | `120` | Whole task execution deadline, in (0, 3600] seconds |
 | `ROVER_AGENT_MODEL_TIMEOUT_S` | `30` | Per-model-request deadline, in (0, 300] seconds |
@@ -69,10 +69,12 @@ An empty value unsets an optional field. Booleans accept `true`/`false`,
 Set both provider base URL and model for an agent task. The provider must accept
 a non-streaming `POST /chat/completions` relative to the base URL and support
 image input. The request sends the current JPEG as a data URI, the goal, compact
-rover status, and recent action history. A decision is one supported tool call
-(`move`, `observe`, or `finish`) or plain finish text. A configured external
-provider receives the image bytes and goal. The deterministic scan and device
-commands work without model settings.
+rover status, recent action history, and the configured motion permission and
+limits. A decision is one supported tool call or plain finish text. `observe`
+and `finish` are always available. `move` is offered when motion is enabled,
+and the executor independently enforces the motion settings. A configured
+external provider receives the image bytes and goal. The deterministic scan and
+device commands work without model settings.
 
 ## Direct CLI
 
@@ -154,10 +156,14 @@ its request completes.
 
 The service retains only the eight most recent terminal summaries in memory.
 Summaries contain metadata and omit JPEG bytes. Use the direct CLI to save
-captures. On shutdown, uvicorn allows one second for pending HTTP requests to
-drain before service cleanup starts. The service then cancels active work, waits
-for cleanup, and requests a bounded stop. Restart begins with an empty task
-history.
+captures. Each completed move in the model history and successful CLI or API
+result keeps the requested `action` and the firmware's `acknowledged_move`
+parameters. Firmware can clamp `linear` to its own limit. These fields describe
+commands and provide no measurement of wheel speed or distance.
+
+On shutdown, uvicorn allows one second for pending HTTP requests to drain
+before service cleanup starts. The service then cancels active work, waits for
+cleanup, and requests a bounded stop. Restart begins with an empty task history.
 
 ## systemd example
 
@@ -196,9 +202,11 @@ environment file, use `sudo systemctl restart rover-agent.service`.
   time uncertain.
 - Cancellation prevents future pulses. The current firmware motor worker can
   keep reapplying outputs for an accepted pulse after `rover.stop`. HTTP
-  processing may delay a stop request. An acknowledgment confirms the request,
-  and the MCU's pulse deadline bounds an accepted pulse. Wheel speed is
-  unverified.
+  processing may delay a stop request. Duration settings bound the requested
+  duration. The firmware worker ends the command when it observes the MCU
+  deadline. It sleeps for 50 ms between checks, and scheduling can delay the
+  next check. Neither the MCU deadline nor the server deadline guarantees a
+  physical cutoff at that instant.
 - A movement timeout leaves the physical outcome unknown. The runtime fails
   the task, attempts a bounded stop, and neither retries the move nor continues
   the plan. Check the physical rover state before starting another task.

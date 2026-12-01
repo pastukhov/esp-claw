@@ -13,7 +13,7 @@ import httpx
 from pydantic import ValidationError
 
 from .config import MAX_IMAGE_BYTES, parse_http_url, same_origin, validate_token
-from .models import CapturedFrame, MoveAction, RoverStatus
+from .models import CapturedFrame, MoveAcknowledgment, MoveAction, RoverStatus
 
 
 _MAX_MCP_RESPONSE_BYTES = 256 * 1024
@@ -64,6 +64,16 @@ class DeviceMCPError(DeviceToolError):
 
 class DeviceRejectedError(DeviceToolError):
     code = "device_rejected"
+
+
+def parse_move_acknowledgment(payload: object) -> MoveAcknowledgment:
+    """Validate the move completion envelope and extract only command telemetry."""
+    if not isinstance(payload, dict) or payload.get("ok") is not True or payload.get("action") != "move_complete":
+        raise DevicePayloadError("Rover did not confirm a completed movement")
+    try:
+        return MoveAcknowledgment.model_validate(payload)
+    except ValidationError:
+        raise DevicePayloadError("Rover returned invalid movement telemetry") from None
 
 
 def _unique_members(pairs: list[tuple[str, Any]]) -> JsonObject:
@@ -257,14 +267,8 @@ class RoverClient(_MCPClient):
 
     async def move(self, action: MoveAction) -> JsonObject:
         payload = await self._call_tool("rover.move", action.model_dump(exclude={"kind"}))
-        if payload.get("action") != "move_complete":
-            raise DevicePayloadError("Rover did not confirm a completed movement")
-        arguments = {field: payload.get(field) for field in ("linear", "angular", "duration_ms")}
-        try:
-            MoveAction.model_validate(arguments)
-        except ValidationError:
-            raise DevicePayloadError("Rover returned invalid movement telemetry") from None
-        return {"ok": True, "action": "move_complete", **arguments}
+        acknowledgment = parse_move_acknowledgment(payload)
+        return {"ok": True, "action": "move_complete", **acknowledgment.model_dump()}
 
     async def stop(self) -> None:
         payload = await self._call_tool("rover.stop", {})

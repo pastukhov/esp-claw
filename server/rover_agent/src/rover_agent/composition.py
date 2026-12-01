@@ -51,6 +51,8 @@ async def open_runtime(
             provider = ChatCompletionProvider(
                 provider_client, settings.provider_base_url, settings.provider_model,
                 api_key=_secret(settings.provider_api_key), timeout_s=settings.model_timeout_s,
+                motion_enabled=settings.motion_enabled, max_wheel_command=settings.max_wheel_command,
+                max_pulse_ms=settings.max_pulse_ms,
             )
         yield RuntimeComponents(rover, camera, RoverRuntime(settings, rover, camera, provider))
 

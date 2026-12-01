@@ -4,7 +4,7 @@ import time
 import unittest
 
 from rover_agent.config import ConfigurationError, Settings
-from rover_agent.devices import DeviceError, DeviceTimeoutError
+from rover_agent.devices import DeviceError, DevicePayloadError, DeviceTimeoutError
 from rover_agent.models import FinishAction, MoveAction, ObserveAction, RoverStatus, TaskRequest
 from rover_agent.provider import ProviderTimeoutError
 from rover_agent.runtime import (
@@ -154,6 +154,33 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(result.actions), 6)
         self.assertEqual(self.camera.captures, 6)
         self.assertEqual([frame.jpeg[2] for frame in result.frames], [3, 4, 5, 6])
+
+    async def test_acknowledged_move_crossing_deadline_fails_before_capture_or_decision_limit(self):
+        for decisions in (1, 2):
+            with self.subTest(max_decisions=decisions):
+                self.setup_ports(max_decisions=decisions, task_timeout_s=1)
+
+                async def move(action):
+                    self.clock.advance(1.1)
+
+                self.rover.move_handler = move
+                with self.assertRaises(RunTimeoutError):
+                    await self.runtime.run(AGENT)
+                self.assertEqual(self.events, ["status", "capture", "decide", "status", "move", "stop"])
+
+    async def test_invalid_move_acknowledgment_from_port_fails_without_continuing(self):
+        valid = {"ok": True, "action": "move_complete", "linear": 0.1, "angular": 0, "duration_ms": 100}
+        for changes in ({"ok": 1}, {"action": "queued"}, {"duration_ms": 100.0}):
+            with self.subTest(changes=changes):
+                self.setup_ports()
+
+                async def move(action):
+                    return valid | changes
+
+                self.rover.move_handler = move
+                with self.assertRaises(DevicePayloadError):
+                    await self.runtime.run(AGENT)
+                self.assertEqual(self.events, ["status", "capture", "decide", "status", "move", "stop"])
 
     async def test_event_cancels_blocked_provider_and_ignores_a_late_decision(self):
         self.setup_ports()

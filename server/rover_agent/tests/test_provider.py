@@ -5,6 +5,8 @@ import unittest
 
 import httpx
 
+from rover_agent.composition import open_runtime
+from rover_agent.config import Settings
 from rover_agent.models import (
     ActionRecord,
     CapturedFrame,
@@ -13,6 +15,7 @@ from rover_agent.models import (
     Observation,
     ObserveAction,
     RoverStatus,
+    TaskRequest,
 )
 from rover_agent.provider import (
     ChatCompletionProvider,
@@ -21,6 +24,7 @@ from rover_agent.provider import (
     ProviderTimeoutError,
     ProviderTransportError,
 )
+from rover_agent.runtime import MotionGuardError
 
 
 BASE_URL = "https://model.example/v1/"
@@ -39,6 +43,98 @@ def completion(*, finish_reason=None, **message):
     if finish_reason is not None:
         choice["finish_reason"] = finish_reason
     return {"choices": [choice]}
+
+
+class ComposedProviderTests(unittest.IsolatedAsyncioTestCase):
+    async def open_runtime(self, responses, **motion_settings):
+        provider_requests = []
+        device_calls = []
+        responses = iter(responses)
+
+        def model(request):
+            provider_requests.append(json.loads(request.content))
+            return httpx.Response(200, json=next(responses))
+
+        def device(request):
+            if request.method == "GET":
+                self.assertEqual(request.url.path, "/capture.jpg")
+                return httpx.Response(
+                    200, content=b"\xff\xd8\xffimage\xff\xd9", headers={"Content-Type": "image/jpeg"},
+                )
+            envelope = json.loads(request.content)
+            name, arguments = envelope["params"]["name"], envelope["params"]["arguments"]
+            device_calls.append((name, arguments))
+            if name == "rover.get_status":
+                result = {"ok": True, "motors": {"left": 0, "right": 0, "emergency_stop": False}}
+            elif name == "rover.move":
+                result = {"ok": True, "action": "move_complete", **arguments, "linear": 0.4}
+            else:
+                self.assertEqual(name, "rover.stop")
+                result = {"ok": True, "action": "stopped"}
+            return httpx.Response(200, json={
+                "jsonrpc": "2.0", "id": envelope["id"],
+                "result": {"content": [{"type": "text", "text": json.dumps(result)}]},
+            })
+
+        device_client = await self.enterAsyncContext(httpx.AsyncClient(transport=httpx.MockTransport(device)))
+        provider_client = await self.enterAsyncContext(httpx.AsyncClient(transport=httpx.MockTransport(model)))
+        settings = Settings(provider_base_url=BASE_URL, provider_model="vision-model", **motion_settings)
+        components = await self.enterAsyncContext(open_runtime(
+            settings, device_client=device_client, provider_client=provider_client,
+        ))
+        return components.runtime, provider_requests, device_calls
+
+    @staticmethod
+    def context(payload):
+        return json.loads(payload["messages"][-1]["content"][0]["text"])
+
+    async def test_composed_request_advertises_the_configured_motion_limits(self):
+        runtime, requests, _ = await self.open_runtime(
+            [completion(content="Done")], motion_enabled=True, max_wheel_command=0.625, max_pulse_ms=415,
+        )
+        await runtime.run(TaskRequest(kind="agent", goal="Inspect"))
+
+        payload, = requests
+        movement, = [tool["function"] for tool in payload["tools"] if tool["function"]["name"] == "move"]
+        properties = movement["parameters"]["properties"]
+        self.assertEqual(properties["duration_ms"]["maximum"], 415)
+        for axis in ("linear", "angular"):
+            self.assertEqual((properties[axis]["minimum"], properties[axis]["maximum"]), (-0.625, 0.625))
+        self.assertEqual(self.context(payload)["motion"], {
+            "motion_enabled": True, "max_wheel_command": 0.625, "max_pulse_ms": 415,
+        })
+        instructions = payload["messages"][0]["content"]
+        self.assertIn("linear - angular", instructions)
+        self.assertIn("linear + angular", instructions)
+
+    async def test_composed_request_omits_disabled_move_and_executor_rejects_unsolicited_move(self):
+        runtime, requests, device_calls = await self.open_runtime([completion(tool_calls=[
+            tool_call("move", '{"linear":0.125,"angular":0,"duration_ms":100}'),
+        ])])
+        with self.assertRaises(MotionGuardError):
+            await runtime.run(TaskRequest(kind="agent", goal="Inspect"))
+
+        payload, = requests
+        self.assertEqual({tool["function"]["name"] for tool in payload["tools"]}, {"observe", "finish"})
+        self.assertIs(self.context(payload)["motion"]["motion_enabled"], False)
+        self.assertEqual(device_calls, [("rover.get_status", {}), ("rover.stop", {})])
+
+    async def test_composed_history_distinguishes_requested_and_acknowledged_commands(self):
+        runtime, requests, device_calls = await self.open_runtime([
+            completion(tool_calls=[tool_call("move", '{"linear":0.6,"angular":0,"duration_ms":400}')]),
+            completion(content="Done"),
+        ], motion_enabled=True, max_wheel_command=0.75, max_pulse_ms=450)
+        result = await runtime.run(TaskRequest(kind="agent", goal="Inspect"))
+
+        requested = {"linear": 0.6, "angular": 0, "duration_ms": 400}
+        acknowledged = {"linear": 0.4, "angular": 0, "duration_ms": 400}
+        self.assertIn(("rover.move", requested), device_calls)
+        record, = self.context(requests[1])["history"]
+        self.assertEqual(record["action"], {"kind": "move", **requested})
+        self.assertEqual(record.get("acknowledged_move"), acknowledged)
+        summary = result.summary()
+        self.assertEqual(summary["actions"][0], record)
+        self.assertNotIn("acknowledged_move", summary["actions"][1])
 
 
 class ProviderTests(unittest.IsolatedAsyncioTestCase):

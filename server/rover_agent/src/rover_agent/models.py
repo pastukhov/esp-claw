@@ -50,6 +50,14 @@ class _Telemetry(_DomainModel):
     model_config = ConfigDict(extra="ignore")
 
 
+class MoveAcknowledgment(_Telemetry):
+    """Firmware-reported command parameters after its own limits are applied."""
+
+    linear: NormalizedFloat
+    angular: NormalizedFloat
+    duration_ms: PulseMilliseconds
+
+
 class MotorStatus(_Telemetry):
     left: FiniteFloat
     right: FiniteFloat
@@ -100,11 +108,14 @@ class ActionRecord(_DomainModel):
     action: Action
     started_at: FiniteFloat
     completed_at: FiniteFloat
+    acknowledged_move: MoveAcknowledgment | None = None
 
     @model_validator(mode="after")
-    def _ordered(self) -> "ActionRecord":
+    def _validate_record(self) -> "ActionRecord":
         if self.completed_at < self.started_at:
             raise ValueError("completion time precedes the action start")
+        if self.acknowledged_move is not None and not isinstance(self.action, MoveAction):
+            raise ValueError("movement acknowledgment requires a move action")
         return self
 
 

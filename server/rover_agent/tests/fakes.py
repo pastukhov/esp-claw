@@ -37,7 +37,9 @@ class FakeRover:
         self.events.append("move")
         self.moves.append(action)
         if self.move_handler is not None:
-            await self.move_handler(action)
+            acknowledgment = await self.move_handler(action)
+            if acknowledgment is not None:
+                return acknowledgment
         return {
             "ok": True, "action": "move_complete", "linear": action.linear,
             "angular": action.angular, "duration_ms": action.duration_ms,

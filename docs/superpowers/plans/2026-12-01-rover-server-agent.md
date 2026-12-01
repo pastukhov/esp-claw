@@ -18,7 +18,7 @@
 - Never call physical devices or a paid model endpoint in tests. No deployment, flashing, merge, or robot motion. Use injected httpx MockTransport/ASGITransport and fakes.
 - Use only the current devices' HTTP JSON-RPC subset; the SDK/streaming transport is not required. Camera capture is a single direct same-origin GET. Read the spec's verified wire/stop/timestamp limitations.
 - No arbitrary tools/shell, no model-controlled emergency-stop reset, no movement retries, no unbounded task/image/history retention, and no secret-bearing logs/errors.
-- Runtime motion is disabled by default. Every pulse is constrained by mixed wheel output, duration, current status, observation age, cancellation, and a whole-task deadline.
+- Runtime motion is disabled by default. Before dispatching a move, the runtime checks mixed wheel commands, requested duration, current status, observation age, cancellation, and the whole-task deadline.
 - Add user-facing documentation in `docs/`; package README may link to it. Do not update bilingual website mirrors or build the unrelated website.
 - Use meaningful behavioral tests before implementation. Baseline `python3 tools/rover_cli.py --help` succeeded; no existing server test suite exists. Each task records commands and commits in its report; no blanket firmware tests.
 - Follow module interfaces below. If a necessary interface adjustment is discovered, notify the controller with evidence and update dependent interfaces together before continuing; do not silently diverge.

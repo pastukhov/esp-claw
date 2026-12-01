@@ -18,12 +18,17 @@ _HISTORY_LIMIT = 8
 _RESPONSE_LIMIT = 64 * 1024
 _INSTRUCTIONS = (
     "Use the supplied image, rover status, and recent actions to work on the goal. "
-    "Choose exactly one action per response. Call move for a single timed pulse, observe "
-    "to request a new image, or finish to complete the task. Plain text completes the task. "
+    "Choose exactly one action per response. Use observe to request a new image or finish "
+    "to complete the task. Plain text completes the task. Request move only when "
+    "motion.motion_enabled is true and the move tool is available. "
     "Linear and angular are normalized commands in [-1, 1], and duration_ms is an integer "
-    "in milliseconds. The two wheel commands are linear minus angular and linear plus "
-    "angular. The executor checks both wheels, duration, motion permission, and telemetry. "
-    "Motor fields report commanded outputs. Move only when the image supports a clear path."
+    "in milliseconds. The absolute values of both wheel commands (linear - angular and "
+    "linear + angular) must be at most motion.max_wheel_command. Requested duration_ms "
+    "must be at most motion.max_pulse_ms. The executor checks both wheels, duration, "
+    "motion permission, and telemetry. History's action is the request, and "
+    "acknowledged_move reports the firmware-acknowledged command when present. "
+    "Motor fields and acknowledgments describe commands only. Move only when the image "
+    "supports a clear path."
 )
 _ACTION_MODELS = {"move": MoveAction, "observe": ObserveAction, "finish": FinishAction}
 
@@ -42,15 +47,19 @@ def _tool(name: str, description: str, properties: dict) -> dict:
     }
 
 
-_TOOLS = [
-    _tool("move", "Request one bounded movement pulse", {
-        "linear": {"type": "number", "minimum": -1, "maximum": 1},
-        "angular": {"type": "number", "minimum": -1, "maximum": 1},
-        "duration_ms": {"type": "integer", "minimum": 1, "maximum": MAX_PULSE_MS},
-    }),
-    _tool("observe", "Request one new observation", {}),
-    _tool("finish", "Complete the task with a short message", {"message": {"type": "string"}}),
-]
+def _tools(motion_enabled: bool, max_wheel_command: float, max_pulse_ms: int) -> list[dict]:
+    tools = [
+        _tool("observe", "Request one new observation", {}),
+        _tool("finish", "Complete the task with a short message", {"message": {"type": "string"}}),
+    ]
+    if motion_enabled:
+        axis = {"type": "number", "minimum": -max_wheel_command, "maximum": max_wheel_command}
+        tools.insert(0, _tool("move", "Request one timed movement pulse", {
+            "linear": axis,
+            "angular": axis,
+            "duration_ms": {"type": "integer", "minimum": 1, "maximum": max_pulse_ms},
+        }))
+    return tools
 
 
 class ProviderError(RuntimeError):
@@ -155,6 +164,9 @@ class ChatCompletionProvider:
         *,
         api_key: str | None = None,
         timeout_s: float = 30.0,
+        motion_enabled: bool = True,
+        max_wheel_command: float = 1.0,
+        max_pulse_ms: int = MAX_PULSE_MS,
     ) -> None:
         try:
             base = parse_http_url(base_url)
@@ -166,11 +178,25 @@ class ChatCompletionProvider:
             raise ConfigurationError("Model provider requires a model name")
         if not math.isfinite(timeout_s) or timeout_s <= 0:
             raise ConfigurationError("Model provider timeout must be positive and finite")
+        if (
+            type(motion_enabled) is not bool
+            or type(max_wheel_command) not in (int, float)
+            or not 0 < max_wheel_command <= 1
+            or type(max_pulse_ms) is not int
+            or not 1 <= max_pulse_ms <= MAX_PULSE_MS
+        ):
+            raise ConfigurationError("Invalid model provider motion constraints")
         self._client = client
         self._url = str(base).rstrip("/") + "/chat/completions"
         self._model = model.strip()
         self._api_key = api_key
         self._timeout_s = timeout_s
+        self._motion = {
+            "motion_enabled": motion_enabled,
+            "max_wheel_command": max_wheel_command,
+            "max_pulse_ms": max_pulse_ms,
+        }
+        self._tools = _tools(motion_enabled, max_wheel_command, max_pulse_ms)
 
     async def decide(self, goal: str, observation: Observation, history: Sequence[ActionRecord]) -> Action:
         loop = asyncio.get_running_loop()
@@ -178,7 +204,8 @@ class ChatCompletionProvider:
         context = {
             "goal": goal,
             "status": observation.status.model_dump(mode="json", exclude_none=True),
-            "history": [entry.model_dump(mode="json") for entry in history[-_HISTORY_LIMIT:]],
+            "history": [entry.model_dump(mode="json", exclude_none=True) for entry in history[-_HISTORY_LIMIT:]],
+            "motion": self._motion,
         }
         image = base64.b64encode(observation.frame.jpeg).decode("ascii")
         payload = {
@@ -191,7 +218,7 @@ class ChatCompletionProvider:
                     {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{image}"}},
                 ]},
             ],
-            "tools": _TOOLS,
+            "tools": self._tools,
         }
         headers = {"Accept": "application/json", "Accept-Encoding": "identity"}
         if self._api_key is not None:

@@ -7,7 +7,7 @@ from collections.abc import Callable, Coroutine
 from typing import Any, TypeVar
 
 from .config import ConfigurationError, Settings
-from .devices import DeviceError, DeviceTimeoutError
+from .devices import DeviceError, DeviceTimeoutError, parse_move_acknowledgment
 from .models import (
     Action,
     ActionRecord,
@@ -284,7 +284,12 @@ class RoverRuntime:
             _check_cancellation(cancel_event)
             self._check_pulse_timing(action, observation, deadline)
             started_at = self._clock()
-            await self._rover.move(action)
-            return ActionRecord(action=action, started_at=started_at, completed_at=self._clock())
+            acknowledgment = parse_move_acknowledgment(await self._rover.move(action))
+            return ActionRecord(
+                action=action, started_at=started_at, completed_at=self._clock(),
+                acknowledged_move=acknowledgment,
+            )
 
-        return await self._device_io(pulse, cancel_event)
+        record = await self._device_io(pulse, cancel_event)
+        self._remaining(deadline)
+        return record

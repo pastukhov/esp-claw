@@ -59,17 +59,23 @@ outputs, not measured wheel motion or obstacle detection.
 `duration_ms` in [1, 3000]. They are not metres/second or radians/second. Check
 both mixed wheel commands, `linear - angular` and `linear + angular`, against
 the runtime limit; individual-axis checks are insufficient. Successful calls
-block until the pulse finishes and return `ok: true, action: move_complete`.
+wait for the worker result and return `ok: true, action: move_complete` with the
+acknowledged `linear`, `angular`, and `duration_ms`. Firmware may clamp `linear`
+to its configured speed limit. These parameters are command telemetry and give
+no measurement of physical speed or distance.
 Inner failures include `ok: false, error: emergency_stop_active` and
 `ok: false, action: preempted`. Only send `rover.stop` with `{}`. Never expose
 emergency-stop clearing to the model.
 
 The current motor worker re-applies outputs during an active pulse. `rover.stop`
 does not cancel that worker or its queue, and HTTP handling can delay a stop.
-Cancellation therefore prevents future pulses and requests a best-effort stop;
-it cannot promise immediate physical preemption. The MCU's local pulse deadline
-is the final bound for an already accepted command. An HTTP movement timeout has
-an unknown physical outcome: fail the task, do not retry or continue its plan.
+Cancellation therefore prevents future pulses and requests a best-effort stop.
+Immediate physical preemption is unverified. Duration limits bound the requested
+duration. The firmware worker ends the command after it observes the MCU
+deadline, sleeping for 50 ms between checks. Scheduler latency can further
+delay the next check. Neither the MCU deadline nor the server deadline guarantees
+a physical cutoff at that instant. An HTTP movement timeout leaves the physical
+outcome unknown. Fail the task and skip any retry or continuation of its plan.
 
 Camera `camera_capture` currently returns URL metadata and ignores advertised
 `return_mode`/`timeout_ms`; fetching that URL captures another frame. Avoid the
@@ -123,6 +129,8 @@ Telemetry may contain additional fields. Task requests accept `kind: agent` with
 a nonempty bounded goal, or `kind: look_around` without a goal. Run results contain
 bounded action/observation metadata and captured frames; public JSON summaries
 exclude binary data, configuration secrets, and model payloads.
+An `ActionRecord` keeps the requested `action`. A completed move includes the
+validated `acknowledged_move` parameters in provider history and result summaries.
 
 ## Execution and model contract
 
@@ -140,8 +148,13 @@ never calls devices directly. It may request only `move`, `observe`, or `finish`
 Use a non-streaming OpenAI-compatible `/chat/completions` endpoint with a model
 name and optional API key configured by the operator. Supply actual JPEG data as
 a data URI, compact status and bounded action history, and explicit normalized
-units. Accept exactly one recognized function call or a nonempty plain-text
-completion. Reject multiple/unknown/malformed calls. Do not add a cloud-provider
+units. Include the effective motion permission, mixed-wheel command limit, and
+requested duration limit in the model context. Advertise `move` only when
+motion is enabled. Cap its schema's individual axes at the wheel limit and
+`duration_ms` at the duration limit. Explain the mixed-wheel calculation in the
+model instructions. Keep executor enforcement independent of the model schema.
+Accept exactly one recognized function call or a nonempty plain-text completion.
+Reject multiple, unknown, or malformed calls. Do not add a cloud-provider
 fallback, movement retry, or arbitrary remote tool execution.
 
 Immediately before sending any pulse, check cancellation, remaining task deadline,
@@ -150,7 +163,9 @@ and fresh motor/power status. Recheck age/cancellation after the status await.
 Use the capture request-start time to conservatively include transfer latency.
 Do not silently re-observe and then execute a decision made from the old frame.
 A stale decision fails the task. Device, provider, and whole-task deadlines are
-separate; whole-task cancellation includes blocked network/model operations.
+separate. Whole-task cancellation includes blocked network/model operations.
+Recheck the task deadline after each move acknowledgment before any next capture
+or decision-limit exit.
 
 `look_around` is a deterministic state machine: observe, then repeat three bounded
 positive-angular pulses followed by observations. Choose the turn command within
