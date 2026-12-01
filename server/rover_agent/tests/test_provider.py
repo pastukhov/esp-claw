@@ -34,8 +34,11 @@ def tool_call(name, arguments):
     return {"id": "call_1", "type": "function", "function": {"name": name, "arguments": arguments}}
 
 
-def completion(**message):
-    return {"choices": [{"index": 0, "message": {"role": "assistant", **message}}]}
+def completion(*, finish_reason=None, **message):
+    choice = {"index": 0, "message": {"role": "assistant", **message}}
+    if finish_reason is not None:
+        choice["finish_reason"] = finish_reason
+    return {"choices": [choice]}
 
 
 class ProviderTests(unittest.IsolatedAsyncioTestCase):
@@ -91,14 +94,35 @@ class ProviderTests(unittest.IsolatedAsyncioTestCase):
 
                 self.assertEqual(await self.provider(handler).decide("Inspect", OBSERVATION, ()), action)
 
+    async def test_a_valid_tool_call_takes_precedence_over_companion_text(self):
+        response = completion(
+            finish_reason="tool_calls", content="I will inspect the desk from a new angle.",
+            tool_calls=[tool_call("move", '{"linear":0,"angular":0.125,"duration_ms":50}')],
+        )
+        provider = self.provider(lambda request: httpx.Response(200, json=response))
+        self.assertEqual(
+            await provider.decide("Inspect", OBSERVATION, ()),
+            MoveAction(linear=0, angular=0.125, duration_ms=50),
+        )
+
+    async def test_rejects_a_tool_finish_reason_without_a_call(self):
+        for finish_reason in ("tool_calls", "function_call"):
+            for fields in ({}, {"tool_calls": []}):
+                with self.subTest(finish_reason=finish_reason, fields=fields):
+                    response = completion(finish_reason=finish_reason, content="Done", **fields)
+                    provider = self.provider(lambda request: httpx.Response(200, json=response))
+                    with self.assertRaises(ProviderResponseError):
+                        await provider.decide("Inspect", OBSERVATION, ())
+
     async def test_rejects_ambiguous_malformed_or_unsafe_actions(self):
         cases = {
             "multiple choices": {"choices": [{}, {}]},
             "multiple calls": completion(tool_calls=[tool_call("observe", "{}"), tool_call("observe", "{}")]),
-            "unknown tool": completion(tool_calls=[tool_call("exec", '{"command":"raw-response-secret"}')]),
+            "unknown tool": completion(
+                content="Done", tool_calls=[tool_call("exec", '{"command":"raw-response-secret"}')],
+            ),
             "unknown fields": completion(tool_calls=[tool_call("observe", '{"extra":"raw-response-secret"}')]),
             "legacy function call": completion(content="done", function_call={"name": "observe"}),
-            "text and call": completion(content="done", tool_calls=[tool_call("observe", "{}")]),
             "invalid JSON": completion(tool_calls=[tool_call("move", "raw-response-secret")]),
             "array arguments": completion(tool_calls=[tool_call("observe", "[]")]),
             "duplicate argument": completion(tool_calls=[tool_call("observe", '{"x":1,"x":2}')]),

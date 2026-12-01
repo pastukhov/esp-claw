@@ -120,13 +120,12 @@ def _decision(data: bytes) -> Action:
         if message.get("function_call") is not None or message.get("refusal") is not None:
             raise ValueError("unsupported assistant message")
 
-        content = message.get("content")
-        if content is not None and not isinstance(content, str):
-            raise ValueError("invalid text content")
         calls = message.get("tool_calls")
         if calls is None or calls == []:
-            return FinishAction(message=content)
-        if not isinstance(calls, list) or len(calls) != 1 or (content and content.strip()):
+            if choice.get("finish_reason") in ("tool_calls", "function_call"):
+                raise ValueError("missing declared function call")
+            return FinishAction.model_validate({"message": message.get("content")})
+        if not isinstance(calls, list) or len(calls) != 1:
             raise ValueError("expected one tool call")
         call = calls[0]
         if not isinstance(call, dict) or call.get("type") != "function":
