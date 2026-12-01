@@ -107,7 +107,22 @@
 ## Final integration and delivery (controller)
 
 - [x] Verify each task review passed or was repaired; record heads and rulings in the plan-specific SDD ledger.
-- [ ] Commission a broad final review of the complete branch; repair verified issues through Sol and rerun only the affected meaningful checks plus the final package gate.
-- [ ] Run the final offline suite and installed CLI check, inspect `git diff --check`, verify firmware unchanged and worktree clean, and record observed evidence.
-- [ ] Push `feat/rover-server-agent` and create a draft PR against `pastukhov/esp-claw:master`, linking this plan and documenting purpose, changed behavior, test results, and physical limitations.
-- [ ] Report the plan, PR, implementation status, and hardware/deployment boundary to the user in Russian. Do not merge or deploy.
+- [x] Commission a broad final review of the complete branch; repair verified issues through Sol and rerun only the affected meaningful checks plus the final package gate.
+- [x] Run the final offline suite and installed CLI check, inspect `git diff --check`, verify firmware unchanged and worktree clean, and record observed evidence.
+- Publication target: push `feat/rover-server-agent` and create a draft PR against `pastukhov/esp-claw:master`, linking this plan and documenting purpose, changed behavior, test results, and physical limitations.
+- Delivery report: report the plan, PR, implementation status, and hardware/deployment boundary to the user in Russian. Do not merge or deploy.
+
+## Verification record — 2026-12-01
+
+All three Sol implementation stages passed their scoped reviews. The complete
+branch passed final architecture review after a coordinated fix for effective
+model limits, firmware-acknowledged command history, physical timing wording,
+and post-move deadline classification.
+
+The controller verified 90 offline tests from source and the same 90 tests
+against a newly built and installed wheel on Python 3.12.14. Compilation, both
+installed help entrypoints outside the source directory without PYTHONPATH,
+and Git diff checks passed. Firmware, existing device tools, and repository
+instructions are unchanged. No real device/model requests, deployment, flash,
+or merge were part of verification. Remote CI and publication are recorded in
+the draft pull request.
