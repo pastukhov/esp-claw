@@ -1,0 +1,31 @@
+name: Rover Agent
+
+on:
+  pull_request:
+    paths:
+      - 'server/rover_agent/**'
+      - 'docs/rover_server_agent.md'
+      - '.github/workflows/rover-agent.yml'
+  push:
+    paths:
+      - 'server/rover_agent/**'
+      - 'docs/rover_server_agent.md'
+      - '.github/workflows/rover-agent.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  offline-tests:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: server/rover_agent
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: '3.12'
+      - run: python -m pip install .
+      - run: python -m unittest discover -s tests -v
+      - run: rover-agent --help
