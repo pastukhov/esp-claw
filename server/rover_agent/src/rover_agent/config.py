@@ -51,8 +51,13 @@ def parse_http_url(value: str) -> httpx.URL:
 
 
 def same_origin(first: httpx.URL, second: httpx.URL) -> bool:
-    # httpx normalizes host casing, IDNA, and explicit default ports.
-    return (first.scheme, first.host, first.port) == (second.scheme, second.host, second.port)
+    if (first.scheme, first.host) != (second.scheme, second.host):
+        return False
+    # HTTPX may retain explicit default ports when the scheme mixes case.
+    default_port = {"http": 80, "https": 443}.get(first.scheme)
+    first_port = default_port if first.port is None else first.port
+    second_port = default_port if second.port is None else second.port
+    return first_port == second_port
 
 
 def validate_token(token: str) -> str:

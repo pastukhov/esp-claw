@@ -90,6 +90,18 @@ class SettingsTests(unittest.TestCase):
             with self.subTest(capture_url=capture_url), self.assertRaises(ConfigurationError):
                 Settings.from_env({"ROVER_AGENT_CAMERA_CAPTURE_URL": capture_url})
 
+    def test_accepts_explicit_default_ports_on_the_same_camera_origin(self):
+        for mcp_url, capture_url in (
+            ("HTTP://CAM.local:80/mcp", "http://cam.local/capture.jpg"),
+            ("hTTps://CAM.local:443/mcp", "https://cam.local/capture.jpg"),
+        ):
+            with self.subTest(mcp_url=mcp_url):
+                settings = Settings.from_env({
+                    "ROVER_AGENT_CAMERA_MCP_URL": mcp_url,
+                    "ROVER_AGENT_CAMERA_CAPTURE_URL": capture_url,
+                })
+                self.assertEqual(settings.camera_capture_url, capture_url)
+
 
 class ModelTests(unittest.TestCase):
     def test_action_includes_a_discriminant(self):

@@ -261,7 +261,7 @@ class Chunks(httpx.AsyncByteStream):
 
 
 class CameraCaptureTests(unittest.IsolatedAsyncioTestCase):
-    def camera(self, handler, *, capture_url=JPEG_URL, **kwargs):
+    def camera(self, handler, *, mcp_url=CAMERA_URL, capture_url=JPEG_URL, **kwargs):
         client = httpx.AsyncClient(
             transport=httpx.MockTransport(handler),
             follow_redirects=True,
@@ -269,7 +269,7 @@ class CameraCaptureTests(unittest.IsolatedAsyncioTestCase):
             params={"key": "unrelated-client-key"},
         )
         self.addAsyncCleanup(client.aclose)
-        return CameraClient(client, CAMERA_URL, capture_url, **kwargs)
+        return CameraClient(client, mcp_url, capture_url, **kwargs)
 
     async def test_one_get_records_monotonic_request_and_full_receive(self):
         events = []
@@ -330,6 +330,16 @@ class CameraCaptureTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(ValueError):
             self.camera(lambda request: self.fail("unexpected request"),
                         capture_url="http://other-camera.local/capture.jpg", token="camera-token")
+
+    def test_adapter_accepts_same_origin_default_ports_even_without_settings(self):
+        for mcp_url, capture_url in (
+            ("HTTP://CAMERA.local:80/mcp", JPEG_URL),
+            ("HTTPS://CAMERA.local:443/mcp", "https://camera.local/capture.jpg"),
+        ):
+            with self.subTest(mcp_url=mcp_url):
+                camera = self.camera(lambda request: self.fail("unexpected request"),
+                                     mcp_url=mcp_url, capture_url=capture_url)
+                self.assertIsInstance(camera, CameraClient)
 
     async def test_redirect_is_rejected_without_forwarding_credentials(self):
         requests = []
