@@ -154,8 +154,10 @@ its request completes.
 
 The service retains only the eight most recent terminal summaries in memory.
 Summaries contain metadata and omit JPEG bytes. Use the direct CLI to save
-captures. Shutdown cancels active work, waits for cleanup, and requests a
-bounded stop. Restart begins with an empty task history.
+captures. On shutdown, uvicorn allows one second for pending HTTP requests to
+drain before service cleanup starts. The service then cancels active work, waits
+for cleanup, and requests a bounded stop. Restart begins with an empty task
+history.
 
 ## systemd example
 

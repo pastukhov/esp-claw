@@ -257,9 +257,14 @@ class CLITests(unittest.TestCase):
         self.assertEqual(json.loads(stderr)["error"]["code"], "cancelled")
         self.assertEqual(self.events, ["rover.get_status", "capture", "decide", "rover.stop"])
 
-    def test_serve_uses_one_loopback_worker_even_with_web_concurrency(self):
+    def test_serve_pins_one_loopback_worker_and_bounds_shutdown_drain(self):
         with patch("rover_agent.cli.uvicorn.run") as server:
             self.assertEqual(self.invoke(["serve"], WEB_CONCURRENCY="12")[0], 0)
-        self.assertEqual(server.call_args.kwargs, {"host": "127.0.0.1", "port": 8765, "workers": 1})
+        self.assertEqual(server.call_args.kwargs, {
+            "host": "127.0.0.1",
+            "port": 8765,
+            "workers": 1,
+            "timeout_graceful_shutdown": 1,
+        })
         self.assertEqual(self.events, [])
         self.assertEqual(self.clients, [])

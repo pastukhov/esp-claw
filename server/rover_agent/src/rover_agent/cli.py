@@ -21,6 +21,7 @@ from .models import TaskRequest
 
 _SERVICE_HOST = "127.0.0.1"
 _SERVICE_PORT = 8765
+_SERVICE_HTTP_DRAIN_S = 1
 _SCAN_FILES = ("frame-01.jpg", "frame-02.jpg", "frame-03.jpg", "frame-04.jpg")
 
 
@@ -115,7 +116,10 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     try:
         if args.command == "serve":
-            uvicorn.run(create_app(settings), host=_SERVICE_HOST, port=_SERVICE_PORT, workers=1)
+            uvicorn.run(
+                create_app(settings), host=_SERVICE_HOST, port=_SERVICE_PORT, workers=1,
+                timeout_graceful_shutdown=_SERVICE_HTTP_DRAIN_S,
+            )
             return 0
         result, exit_code = asyncio.run(_execute(args, settings, request))
         print(json.dumps(result, ensure_ascii=False))
