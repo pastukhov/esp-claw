@@ -1,0 +1,17 @@
+[Unit]
+Description=Wave Rover local task service
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=rover-agent
+Group=rover-agent
+EnvironmentFile=/etc/rover-agent/rover-agent.env
+ExecStart=/opt/rover-agent/bin/rover-agent serve
+Restart=on-failure
+RestartSec=2s
+TimeoutStopSec=610s
+
+[Install]
+WantedBy=multi-user.target

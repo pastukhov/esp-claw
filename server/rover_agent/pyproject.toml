@@ -14,5 +14,8 @@ dependencies = [
   "uvicorn>=0.29,<1",
 ]
 
+[project.scripts]
+rover-agent = "rover_agent.cli:main"
+
 [tool.setuptools.packages.find]
 where = ["src"]
